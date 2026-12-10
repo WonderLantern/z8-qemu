@@ -5,6 +5,7 @@
  * Copyright (C) 2026 GoldJohnKing: EXS glue-block access trace.
  * Copyright (C) 2026 GoldJohnKing: single-lane stream-channel state field.
  * Copyright (C) 2026 GoldJohnKing: syscon semaphore model and service trace logs.
+ * Copyright (C) 2026 YCX81: opt-in eye proximity sensor peer and GPIO44 input.
  * Nikon Z8 C3.11 functional board. Experimental, not a hardware specification.
  * Z8 scope and synthetic-input assumptions: ../README.md.
  * Upstream model attribution and retained licensing: ../NOTICE.md.
@@ -342,6 +343,10 @@ struct NikonZ8State {
     uint64_t ccomp_gpio_requests, ccomp_gpio_responses, ccomp_gpio_acks;
     bool capture_gpio_model;
     qemu_irq capture_gpio_irq[2];
+    qemu_irq eye_gpio_irq;
+    bool eye_gpio_enabled, eye_gpio_level, eye_peer_model;
+    uint8_t eye_peer_regs[256];
+    uint64_t eye_gpio_edges, eye_gpio_acks, eye_peer_monitors, eye_peer_writes;
     uint32_t capture_gpio_levels;
     uint64_t capture_gpio_edges, capture_gpio_acks;
     uint32_t control_17a032c;
@@ -6159,6 +6164,42 @@ static bool orientation_config_byte(unsigned reg)
            (reg >= 0x23 && reg <= 0x31);
 }
 
+/* Explicit, default-off eye proximity sensor diagnostic peer on I2C ch3/0x38.
+ * Only observed write-only configuration register shapes and address-only
+ * monitor probes are accepted; reads and unmodeled registers are rejected.
+ * No physical optical calibration, chip identity or timing is claimed. */
+static bool eye_peer_transfer(NikonZ8State *s, unsigned ch)
+{
+    uint32_t *r = s->i2c[ch];
+    unsigned n = s->i2c_tx_count[ch];
+    if (r[0] & 1) {
+        return false;
+    }
+    if (!n) {
+        if (!(r[0] & 0x20)) {
+            return false;
+        }
+        s->i2c_monitor[ch] = true;
+        s->eye_peer_monitors++;
+        r[4] |= 0x10;
+        return true;
+    }
+    unsigned start = s->i2c_tx[ch][0];
+    if (n < 2 || n > 6 || !((start == 0x40 && n == 2) ||
+        (start == 0x41 && (n == 2 || n == 4)) ||
+        (start == 0x43 && n == 2) || (start == 0x4a && n == 6) ||
+        (start == 0x53 && n == 3))) {
+        return false;
+    }
+    for (unsigned i = 1; i < n; i++) {
+        s->eye_peer_regs[start + i - 1] = s->i2c_tx[ch][i];
+    }
+    s->eye_peer_writes++;
+    s->i2c_tx_count[ch] = 0;
+    r[4] |= 1;
+    return true;
+}
+
 static bool orientation_transfer(NikonZ8State *s, unsigned ch)
 {
     uint32_t *r = s->i2c[ch];
@@ -6394,6 +6435,7 @@ static bool i2c_read(NikonZ8State *s, hwaddr addr, unsigned size, uint64_t *valu
         return true;
     }
     if (((s->orientation_fixture && ch == 3 && s->i2c[ch][2] == 0x1d) ||
+         (s->eye_peer_model && ch == 3 && s->i2c[ch][2] == 0x38) ||
          (zr_orientation_enabled(s) && ch == 3 && s->i2c[ch][2] == 0x68) ||
          (zr_lcd_control_enabled(s) && ch == 0 && s->i2c[ch][2] == 0x11)) &&
         (off == 0x24 || off == 0x28)) {
@@ -6456,6 +6498,10 @@ static bool i2c_write(NikonZ8State *s, hwaddr addr, uint64_t value, unsigned siz
                 }
             } else if (zr_orientation_enabled(s) && ch == 3 && value == 0x68) {
                 if (!zr_orientation_transfer(s, ch)) {
+                    return false;
+                }
+            } else if (s->eye_peer_model && ch == 3 && value == 0x38) {
+                if (!eye_peer_transfer(s, ch)) {
                     return false;
                 }
             } else if (r[0] & 0x20) {
@@ -9358,6 +9404,69 @@ static char *get_ccomp_gpio_state(Object *obj, Error **errp)
         s->ccomp_gpio_level ? "true" : "false", s->ccomp_gpio_requests,
         s->ccomp_gpio_responses, s->ccomp_gpio_acks, s->gpio_irq_config[0][2] & 0x80,
         s->gpio_irq_config[0][0] & 0x80);
+}
+
+static void eye_gpio_update(NikonZ8State *s)
+{
+    if (!s->eye_gpio_enabled || !s->eye_gpio_irq) {
+        return;
+    }
+    qemu_set_irq(s->eye_gpio_irq,
+                 !!(s->gpio_irq_config[1][2] & ~s->gpio_irq_config[1][0] & 0x10));
+}
+
+static bool get_eye_peer_model(Object *obj, Error **errp)
+{
+    return NIKON_Z8_LAB(obj)->eye_peer_model;
+}
+
+static void set_eye_peer_model(Object *obj, bool value, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    if (s->eye_gpio_irq) {
+        error_setg(errp, "eye-peer-model immutable after realization");
+        return;
+    }
+    s->eye_peer_model = value;
+    s->eye_gpio_enabled = value;
+    s->eye_gpio_level = value; /* active-low GPIO44: 1=far (rear LCD), 0=near (EVF) */
+}
+
+static void set_eye_gpio_input(Object *obj, const char *value, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    if (!s->eye_peer_model || !s->bootstrap_fixtures || !s->eye_gpio_irq ||
+        !value || strlen(value) != 1 || (value[0] != '0' && value[0] != '1')) {
+        error_setg(errp, "eye-gpio-input requires realized eye-peer-model and 0/1");
+        return;
+    }
+    bool next = value[0] == '1';
+    bool old = s->eye_gpio_level;
+    s->eye_gpio_level = next;
+    if (next != old && !!(s->gpio_irq_config[1][5] & 0x10) == next &&
+        (s->gpio_irq_config[1][6] & 0x10)) {
+        s->gpio_irq_config[1][2] |= 0x10;
+        s->eye_gpio_edges++;
+    }
+    fprintf(stderr, "Z8_EYE_INPUT ns=%" PRId64 " old=%u level=%u matched=%" PRIu64
+        " mask=%x polarity=%x type=%x pending=%x\n",
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), old, next, s->eye_gpio_edges,
+        s->gpio_irq_config[1][0], s->gpio_irq_config[1][5],
+        s->gpio_irq_config[1][6], s->gpio_irq_config[1][2]);
+    eye_gpio_update(s);
+}
+
+static char *get_eye_gpio_state(Object *obj, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    return g_strdup_printf("{\"enabled\":%s,\"level\":%u,\"edges\":%" PRIu64
+        ",\"acks\":%" PRIu64 ",\"mask\":%u,\"polarity\":%u,\"type\":%u,"
+        "\"pending\":%u,\"peer_model\":%s,\"peer_monitors\":%" PRIu64
+        ",\"peer_writes\":%" PRIu64 ",\"physical_timing_verified\":false}",
+        s->eye_gpio_enabled ? "true" : "false", s->eye_gpio_level,
+        s->eye_gpio_edges, s->eye_gpio_acks, s->gpio_irq_config[1][0],
+        s->gpio_irq_config[1][5], s->gpio_irq_config[1][6], s->gpio_irq_config[1][2],
+        s->eye_peer_model ? "true" : "false", s->eye_peer_monitors, s->eye_peer_writes);
 }
 
 static void capture_gpio_update(NikonZ8State *s)
@@ -20559,7 +20668,11 @@ static uint64_t unknown_read(void *opaque, hwaddr addr, unsigned size)
         return s->syscon[(addr - 0x0d150000) / 4] | 1u;
     }
     if (s->bootstrap_fixtures && size == 4 && syscon_retention(s, addr)) {
-        return z8_mcu_gpio_read(s,addr,s->syscon[(addr - 0x0d150000) / 4]);
+        uint32_t value = z8_mcu_gpio_read(s, addr, s->syscon[(addr - 0x0d150000) / 4]);
+        if (s->eye_gpio_enabled && addr == 0x0d15100c) {
+            value = (value & ~0x2000u) | (s->eye_gpio_level ? 0x2000u : 0);
+        }
+        return value;
     }
     if (addr >= 0x0f000000 && addr + size <= 0x0f000040) {
         uint64_t value = 0;
@@ -21765,10 +21878,14 @@ static void unknown_write(void *opaque, hwaddr addr, uint64_t value,
             if (s->capture_gpio_model && !((addr >> 12) & 1)) {
                 s->capture_gpio_acks += ctpop32(s->gpio_irq_config[0][2] & value & 0x30);
             }
+            if (s->eye_gpio_enabled && ((addr >> 12) & 1)) {
+                s->eye_gpio_acks += !!(s->gpio_irq_config[1][2] & value & 0x10);
+            }
             s->gpio_irq_config[(addr >> 12) & 1][2] &= ~value;
         } else {
             *gpio = value;
         }
+        eye_gpio_update(s);
         capture_gpio_update(s);
         ccomp_gpio_update(s);
         z8_mcu_gpio_update(s);
@@ -22193,6 +22310,11 @@ static void nikon_z8_init(MachineState *machine)
 
     if (s->capture_gpio_model && !s->bootstrap_fixtures) {
         error_report("capture-gpio-model requires bootstrap fixtures");
+        exit(1);
+    }
+
+    if (s->eye_peer_model && (!s->bootstrap_fixtures || !s->i2c_fixture)) {
+        error_report("eye-peer-model requires bootstrap-fixtures and i2c-fixture");
         exit(1);
     }
 
@@ -22814,6 +22936,7 @@ static void nikon_z8_init(MachineState *machine)
     for (unsigned i = 0; i < 2; i++) {
         s->capture_gpio_irq[i] = qdev_get_gpio_in(gic, 59 + i - 32);
     }
+    s->eye_gpio_irq = qdev_get_gpio_in(gic, 68 - 32);
     if (s->ccomp_gpio_model) {
         s->ccomp_gpio_irq = qdev_get_gpio_in(gic, 62 - 32);
         s->ccomp_gpio_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ccomp_gpio_feedback, s);
@@ -23723,6 +23846,15 @@ static void nikon_z8_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_bool(oc, "capture-gpio-model", get_capture_gpio_model, set_capture_gpio_model);
     object_class_property_add_str(oc, "capture-gpio-input", NULL, set_capture_gpio_input);
     object_class_property_add_str(oc, "capture-gpio-state", get_capture_gpio_state, NULL);
+    object_class_property_add_bool(oc, "eye-peer-model", get_eye_peer_model, set_eye_peer_model);
+    object_class_property_set_description(oc, "eye-peer-model",
+        "Opt-in eye proximity sensor peer on I2C ch3 addr 0x38 and active-low "
+        "GPIO44 (0x0d15100c bit 13, bank 1 bit 4 / GIC INTID 68). Off by default.");
+    object_class_property_add_str(oc, "eye-gpio-input", NULL, set_eye_gpio_input);
+    object_class_property_set_description(oc, "eye-gpio-input",
+        "Runtime GPIO44 eye proximity level ('1'=far/LCD, '0'=near/EVF); "
+        "requires realized eye-peer-model=on.");
+    object_class_property_add_str(oc, "eye-gpio-state", get_eye_gpio_state, NULL);
     object_class_property_add_bool(oc, "ccomp-gpio-model", get_ccomp_gpio_model, set_ccomp_gpio_model);
     object_class_property_add_str(oc, "ccomp-gpio-state", get_ccomp_gpio_state, NULL);
     object_class_property_add_bool(oc, "graphics-image-model", get_graphics_image_model, set_graphics_image_model);
