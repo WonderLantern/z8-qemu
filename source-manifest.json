@@ -87,7 +87,7 @@
         "qemu/nikon-z8-jpeg-reset.h": "e324caeb0a830dec5c2c0782ac981cda57f0125aa0b42a04ddcfe310c037a2ae",
         "qemu/nikon-z8-jpeg.h": "3a650668b2abb1e61c9ae8b898747cddc00ab2eaab6ddcc22ad8fd15f7ef456d",
         "qemu/nikon-z8-jpegdec.h": "a2e848863e056272945faac6ecaa0a0b375659042c6b058aefeaf3be28d391b8",
-        "qemu/nikon-z8-lab.c": "963b17b579cd37d97923d3b104c3564e7eb5275b060ce5b52623d2c09a2b2066",
+        "qemu/nikon-z8-lab.c": "5bf8937807caef68cfc4f49f8de8e04a561187d84968c3d3939561ad2925ae21",
         "qemu/nikon-z8-liveview-buffers.h": "db5aaab1fa55134de3d42baa6d8b5cc11953e89177c369300410aa2d416b6c8e",
         "qemu/nikon-z8-liveview-jpeg.h": "04d08bd5b9be7fecf85f2c0ca495cbbf5eb2339c726cac933ab4c7fc27e81957",
         "qemu/nikon-z8-lossless.h": "6f6ef0da9d01571dcf3470ccf1b160fb1c50c5859b6b70ef78d63b4bc97e9100",
@@ -276,7 +276,8 @@
         "tools/z8_navigation_input.py": "817bb0d5b7ff10785cf938288ddb589a0ba19bda83bb7635f49f306e2d844173",
         "tests/check_syscon_semaphore.py": "a8a47ea5aa47ea0b22861d7a96d933bc07de6ddeab50438a8e5dc50138f87dbf",
         "tools/nav_sequence.py": "7a1f769263299d4763916dd81d08eaa126287e77013dddaccfb342a3593e5489",
-        "tests/test_nav_sequence.py": "671d23a1baefe6c236cc21428f83f3de7467a23a4bfc885a8aaae90f1ada9b5f"
+        "tests/test_nav_sequence.py": "671d23a1baefe6c236cc21428f83f3de7467a23a4bfc885a8aaae90f1ada9b5f",
+        "tests/check_eye_sensor.py": "de0e66a5c7b9101902ce8a10bd177a6ce0de5a791fa562e0a756197aaab2a4b5"
     },
     "schema": 1,
     "scope": "Z8 emulator sources, tools, tests and documentation",
