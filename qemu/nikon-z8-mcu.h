@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 RdWing */
+/* Copyright (C) 2026 YCX81: wire opt-in toplcd-live shared-memory pointer. */
 /* Original EX firmware owns messages. The board only connects GPIO, SPI
  * and DMA. Pin bindings here are Z8 C3.11/EX03.00 static/probe bindings;
  * clocks, battery and top-panel ready timing remain functional fixtures. */
@@ -230,6 +231,7 @@ static void z8_mcu_init(NikonZ8State *s,DeviceState *gic)
     /* Z8 EX03.00 panel initializer requests pin ID 1 (PA1), not
      * the Z63 reference ID 49 (PD1). Ready timing is still declared. */
     z8_toplcd_init(&m->panel,NULL,&m->chip.gpio[0],1);
+    m->panel.live_shm = &s->toplcd_live;
     m->chip.pin_out=z8_mcu_pin_out;m->chip.pin_out_opaque=m;
     m->chip.link_kick=z8_mcu_kick;m->chip.link_kick_opaque=m;
     for (unsigned i=0;i<2;i++) {

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 RdWing: Z8/QEMU 11 adaptation.
+ * Copyright (C) 2026 YCX81: opt-in toplcd-live shared-memory publishing.
  * Panel mechanism adapted from the pinned Z63 donor; see source-map receipts.
  *
  * Original Z8 EX03.00 builds 168 rows of 18 bytes (144 one-bit pixels).
@@ -45,6 +46,7 @@ typedef struct Z8TopLcd {
     Z8Stm32Gpio *ready_gpio;       /* the ready line, an MCU input */
     unsigned ready_pin;
     QEMUTimer *ready_timer;
+    NikonScanoutLive *live_shm;
 
     uint64_t packets, lines, clears;
     unsigned named;                 /* oddities reported so far */
@@ -72,7 +74,14 @@ static void z8_toplcd_odd(Z8TopLcd *t, const char *fmt, ...)
 
 /* What the panel shows, to the live file, if it changed. */
 /* Model memory is exposed through the Z8 MCU QOM interface. */
-static void z8_toplcd_publish(Z8TopLcd *t) { t->dirty=false; }
+static void z8_toplcd_publish(Z8TopLcd *t)
+{
+    t->dirty = false;
+    if (t->live_shm) {
+        nikon_toplcd_live_publish(t->live_shm, t->mem, t->disp, t->packets,
+                                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    }
+}
 
 /* A byte shifted in. Only while SCS is high does the panel listen. */
 static void z8_toplcd_byte(void *opaque, unsigned inst, uint16_t word)
