@@ -1,4 +1,5 @@
 /* Copyright (C) 2026 RdWing: Z8 adaptation. */
+/* Copyright (C) 2026 YCX81: opt-in 16-aligned coded-height sequence reporting. */
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Authored functional Wave5-compatible HEVC/AVC device. The compatible 5210
  * identity is an explicit virtual profile, not measured Nikon silicon.
@@ -590,7 +591,9 @@ static bool wave5_decode_command(WlWave5State *w,WlWave5Instance *i,
             r[WL_W5_REG(0x130)]=i->fps_n;r[WL_W5_REG(0x134)]=i->fps_d;
             r[WL_W5_REG(0x138)]=3;r[WL_W5_REG(0x13c)]=d->context->has_b_frames;
             r[WL_W5_REG(0x140)]=0;r[WL_W5_REG(0x144)]=0;r[WL_W5_REG(0x148)]=0;
-            r[WL_W5_REG(0x14c)]=(i->width<<16)|i->height;
+            unsigned reported_height = w->board->wave5_coded_height_align
+                ? ((i->height + 15u) & ~15u) : i->height;
+            r[WL_W5_REG(0x14c)]=(i->width<<16)|reported_height;
             r[WL_W5_REG(0x150)]=r[WL_W5_REG(0x154)]=0;
             r[WL_W5_REG(0x17c)]=d->display_flags;r[WL_W5_REG(0x1d4)]=r[WL_W5_REG(0x1d8)]=0;
             r[WL_W5_REG(0x1dc)]=1;r[WL_W5_REG(0x1e0)]=d->command_count<<16;
@@ -1009,6 +1012,8 @@ static char *get_wave5_state(Object *obj,Error **errp)
 
 static bool get_wave5_decode(Object *obj,Error **errp) { return NIKON_Z8_LAB(obj)->wave5_host_decoder_diagnostic; }
 static void set_wave5_decode(Object *obj,bool value,Error **errp) { NikonZ8State *s=NIKON_Z8_LAB(obj);if(s->wave5_realized) { error_setg(errp,"immutable decoder profile");return; }s->wave5_host_decoder_diagnostic=value; }
+static bool get_wave5_coded_height_align(Object *obj,Error **errp) { return NIKON_Z8_LAB(obj)->wave5_coded_height_align; }
+static void set_wave5_coded_height_align(Object *obj,bool value,Error **errp) { NikonZ8State *s=NIKON_Z8_LAB(obj);if(s->wave5_realized) { error_setg(errp,"immutable decoder profile");return; }s->wave5_coded_height_align=value; }
 
 static bool wave5_decoder_surface_valid(NikonZ8State *s,unsigned token,uint64_t epoch)
 {

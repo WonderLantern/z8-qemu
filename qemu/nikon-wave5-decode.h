@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 RdWing
+ * Copyright (C) 2026 YCX81: YUVJ420P full-range frame admission.
  * Functional host HEVC/AVC decoder using installed public FFmpeg APIs.
  * No vendor microcode or camera inputs are included. */
 #include <libavcodec/avcodec.h>
@@ -64,7 +65,8 @@ static bool wl_video_dec_receive(WlVideoDecode *d)
     for(;;) {
         int rc=avcodec_receive_frame(d->context,d->scratch);
         if(rc==AVERROR(EAGAIN) || rc==AVERROR_EOF) { return true; }
-        if(rc<0 || g_queue_get_length(&d->frames)>=16 || d->scratch->format!=AV_PIX_FMT_YUV420P ||
+        if(rc<0 || g_queue_get_length(&d->frames)>=16 ||
+            (d->scratch->format!=AV_PIX_FMT_YUV420P && d->scratch->format!=AV_PIX_FMT_YUVJ420P) ||
             d->scratch->width<2 || d->scratch->height<2 || d->scratch->width>8192 || d->scratch->height>8192 || ((d->scratch->width|d->scratch->height)&1) || d->scratch->decode_error_flags ||
             (uint64_t)d->scratch->width*d->scratch->height>32*MiB) { return false; }
         AVFrame *copy=av_frame_clone(d->scratch);if(!copy) { return false; }
