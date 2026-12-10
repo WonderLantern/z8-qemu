@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 RdWing */
+/* Copyright (C) 2026 YCX81: poll opt-in dynamic Bayer live source in raw_pipeline_tick. */
 /* Functional streaming RAW -> IMPRSZ output exploration. Run234 provides
  * A0/B0..2/F0..2 and bank0 descriptors. 40c2590c registers INTID6a.
  * Resampling, NV12/NV16 selection, ring pacing and frame bit0 are explicit
@@ -297,6 +298,7 @@ static void raw_pipeline_tick(void *opaque)
     bool internal = video && s->video_raw_transport_model;
     bool sensor_secondary=secondary_video && video_secondary_sensor_route(s);
     bool yuv_events=internal && s->video_yuv_output_events_model;
+    z8_bayer_live_poll(s);
     const NikonRawPixels *pixel_source = sensor_secondary ? s->video_secondary_sensor_pixels :
         internal ? s->video_raw_pixels : s->raw_pixels;
     if (internal) { video_primary_input_boundary_tick(s,sensor_secondary); }

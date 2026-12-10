@@ -5,6 +5,7 @@
  * Copyright (C) 2026 GoldJohnKing: EXS glue-block access trace.
  * Copyright (C) 2026 GoldJohnKing: single-lane stream-channel state field.
  * Copyright (C) 2026 GoldJohnKing: syscon semaphore model and service trace logs.
+ * Copyright (C) 2026 YCX81: opt-in dynamic Bayer live input.
  * Nikon Z8 C3.11 functional board. Experimental, not a hardware specification.
  * Z8 scope and synthetic-input assumptions: ../README.md.
  * Upstream model attribution and retained licensing: ../NOTICE.md.
@@ -43,6 +44,7 @@
 #include "target/arm/cpu.h"
 #include "target/arm/arm-powerctl.h"
 #include "nikon-z8-raw-pixels.h"
+#include "nikon-z8-dynamic-bayer.h"
 #include "nikon-z8-lossless.h"
 
 static void cpu_physical_memory_read(hwaddr a, void *p, hwaddr n) { address_space_read(&address_space_memory,a,MEMTXATTRS_UNSPECIFIED,p,n); }
@@ -611,6 +613,7 @@ struct NikonZ8State {
     uint64_t raw_pipeline_input_pair_cancelled;
     uint64_t raw_pipeline_1514_completions, raw_pipeline_1514_acks;
     NikonRawPixels *raw_pixels;
+    NikonBayerLive bayer_live;
     QEMUTimer *raw_pipeline_timer;
     qemu_irq engine1542_irq;
     uint64_t raw_pipeline_frames, raw_pipeline_bytes, raw_pipeline_rejects;
@@ -10697,6 +10700,27 @@ static void engine1524_irq_update(NikonZ8State *s)
  * covered input width is the complete32-pixel block extent; partial
  * right-edge pixels stay zero in the declared padded row. Original
  * CEVA arithmetic, score mapping and physical timing remain unproved. */
+static void z8_bayer_live_invalidate_caches(NikonZ8State *s)
+{
+    for (unsigned ch = 0; ch < 3; ch++) {
+        g_free(s->raw_pipeline_cache[ch]);
+        s->raw_pipeline_cache[ch] = NULL;
+    }
+    nikon_raw_pixels_free(s->video_secondary_sensor_pixels);
+    s->video_secondary_sensor_pixels = NULL;
+    g_free(s->video_secondary_sensor_sha256);
+    s->video_secondary_sensor_sha256 = NULL;
+}
+
+static bool z8_bayer_live_poll(NikonZ8State *s)
+{
+    if (nikon_bayer_live_refresh(&s->bayer_live, &s->raw_pixels)) {
+        z8_bayer_live_invalidate_caches(s);
+        return true;
+    }
+    return false;
+}
+
 static bool engine1524_mvd_process(NikonZ8State *s)
 {
     static const unsigned source_low_offsets[] = {
@@ -10734,6 +10758,7 @@ static bool engine1524_mvd_process(NikonZ8State *s)
             return false;
         }
     }
+    z8_bayer_live_poll(s);
     if (engine1524_parameter(fields, 0x144) != source_hi ||
         engine1524_parameter(fields, 0x198) != destination_hi ||
         source_hi > 0xf || destination_hi > 0xf || !s->raw_pixels ||
@@ -14662,6 +14687,7 @@ static bool video_secondary_sensor_receive(NikonZ8State *s)
         return false;
     }
     unsigned width=s->primary_d980_latched[1]>>16,height=s->primary_d980_latched[2]>>16;
+    z8_bayer_live_poll(s);
     const NikonRawPixels *input=s->raw_pixels;
     if (!s->video_secondary_sensor_pixels || s->video_secondary_sensor_pixels->width!=width ||
         s->video_secondary_sensor_pixels->height!=height) {
@@ -23632,6 +23658,36 @@ static void set_task1500_ff_clear_model(Object *obj, bool value, Error **errp)
     s->task1500_ff_clear_model = value;
 }
 
+static char *get_bayer_live(Object *obj, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    return g_strdup(s->bayer_live.shm_path ? s->bayer_live.shm_path : "");
+}
+
+static void set_bayer_live(Object *obj, const char *value, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    nikon_bayer_live_close(&s->bayer_live);
+    g_free(s->bayer_live.shm_path);
+    s->bayer_live.shm_path = (value && value[0]) ? g_strdup(value) : NULL;
+    s->bayer_live.last_seq = 0;
+    s->bayer_live.failed = false;
+}
+
+static void set_bayer_live_file(Object *obj, const char *value, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    if (nikon_bayer_live_load_file(&s->bayer_live, value, &s->raw_pixels, errp)) {
+        z8_bayer_live_invalidate_caches(s);
+    }
+}
+
+static char *get_bayer_live_state(Object *obj, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    return nikon_bayer_live_state_json(&s->bayer_live, s->raw_pixels);
+}
+
 static void nikon_z8_class_init(ObjectClass *oc, const void *data)
 {
     object_class_property_add_bool(oc, "task1500-ff-clear-model", get_task1500_ff_clear_model, set_task1500_ff_clear_model);
@@ -23930,6 +23986,13 @@ static void nikon_z8_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_bool(oc, "primary-parameter-control-model", get_primary_parameter_control_model, set_primary_parameter_control_model);
     object_class_property_add_str(oc, "primary-parameter-control-state", get_primary_parameter_control_state, NULL);
     object_class_property_add_str(oc, "statistics-raw", get_statistics_raw, set_statistics_raw);
+    object_class_property_add_str(oc, "bayer-live", get_bayer_live, set_bayer_live);
+    object_class_property_set_description(oc, "bayer-live",
+        "Opt-in NZ8B seqlock shared-memory Bayer frame source polled on pipeline ticks. Off by default.");
+    object_class_property_add_str(oc, "bayer-live-file", NULL, set_bayer_live_file);
+    object_class_property_set_description(oc, "bayer-live-file",
+        "Runtime QMP path to a regular NZ9RAW1 Bayer file to replace raw_pixels atomically.");
+    object_class_property_add_str(oc, "bayer-live-state", get_bayer_live_state, NULL);
     object_class_property_add_str(oc, "statistics-state", get_statistics_state, NULL);
     object_class_property_add_bool(oc, "zr-primary-bank1-model", get_zr_primary_bank1_model, set_zr_primary_bank1_model);
     object_class_property_add_str(oc, "zr-primary-bank1-input", NULL, set_zr_primary_bank1_input);
@@ -24082,6 +24145,9 @@ static void nikon_z8_finalize(Object *obj)
     g_free(s->mcu_adc_inputs);
     g_free(s->statistics_raw_path);
     nikon_raw_pixels_free(s->raw_pixels);
+    nikon_bayer_live_close(&s->bayer_live);
+    g_free(s->bayer_live.shm_path);
+    g_free(s->bayer_live.last_source);
     g_free(s->z8_playback_pixels);
     if (s->core1b_boot_timer) { timer_free(s->core1b_boot_timer); }
     g_free(s->primary_d980_cache);
