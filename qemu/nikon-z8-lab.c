@@ -5,6 +5,7 @@
  * Copyright (C) 2026 GoldJohnKing: EXS glue-block access trace.
  * Copyright (C) 2026 GoldJohnKing: single-lane stream-channel state field.
  * Copyright (C) 2026 GoldJohnKing: syscon semaphore model and service trace logs.
+ * Copyright (C) 2026 YCX81: opt-in zero-stop scanout-live and toplcd-live publishers.
  * Nikon Z8 C3.11 functional board. Experimental, not a hardware specification.
  * Z8 scope and synthetic-input assumptions: ../README.md.
  * Upstream model attribution and retained licensing: ../NOTICE.md.
@@ -43,6 +44,7 @@
 #include "target/arm/cpu.h"
 #include "target/arm/arm-powerctl.h"
 #include "nikon-z8-raw-pixels.h"
+#include "nikon-z8-scanout-live.h"
 #include "nikon-z8-lossless.h"
 
 static void cpu_physical_memory_read(hwaddr a, void *p, hwaddr n) { address_space_read(&address_space_memory,a,MEMTXATTRS_UNSPECIFIED,p,n); }
@@ -501,6 +503,8 @@ struct NikonZ8State {
     uint64_t engine1548_video_frames, engine1548_video_y, engine1548_video_uv;
     bool engine1548_last_frame_has_video;
     uint32_t engine1548_scanout_width, engine1548_scanout_height;
+    NikonScanoutLive scanout_live;
+    NikonScanoutLive toplcd_live;
     uint32_t engine152_config[0x200 / 4];
     uint32_t engine152_pending;
     bool engine152_reset;
@@ -5415,6 +5419,15 @@ static void engine1548_scanout_tick(void *opaque)
     s->engine1548_scanout_ticks++;
     s->engine1548_pending[1][0] |= 1; /* functional period boundary */
     if (engine1548_scanout_fetch(s)) {
+        nikon_scanout_live_publish(&s->scanout_live,
+                                   qemu_console_surface(s->engine1548_console),
+                                   s->engine1548_scanout_width,
+                                   s->engine1548_scanout_height,
+                                   s->engine1548_scanout_frames,
+                                   s->engine1548_video_frames,
+                                   qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),
+                                   s->engine1548_last_frame_has_video,
+                                   true);
         s->engine1548_pending[1][0] |= 0x10000;
     }
     engine1548_scanout_irq_update(s);
@@ -23632,6 +23645,36 @@ static void set_task1500_ff_clear_model(Object *obj, bool value, Error **errp)
     s->task1500_ff_clear_model = value;
 }
 
+static char *get_scanout_live(Object *obj, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    return g_strdup(s->scanout_live.path ? s->scanout_live.path : "");
+}
+
+static void set_scanout_live(Object *obj, const char *value, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    nikon_scanout_live_close(&s->scanout_live);
+    g_free(s->scanout_live.path);
+    s->scanout_live.path = (value && value[0]) ? g_strdup(value) : NULL;
+    s->scanout_live.failed = false;
+}
+
+static char *get_toplcd_live(Object *obj, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    return g_strdup(s->toplcd_live.path ? s->toplcd_live.path : "");
+}
+
+static void set_toplcd_live(Object *obj, const char *value, Error **errp)
+{
+    NikonZ8State *s = NIKON_Z8_LAB(obj);
+    nikon_scanout_live_close(&s->toplcd_live);
+    g_free(s->toplcd_live.path);
+    s->toplcd_live.path = (value && value[0]) ? g_strdup(value) : NULL;
+    s->toplcd_live.failed = false;
+}
+
 static void nikon_z8_class_init(ObjectClass *oc, const void *data)
 {
     object_class_property_add_bool(oc, "task1500-ff-clear-model", get_task1500_ff_clear_model, set_task1500_ff_clear_model);
@@ -24034,6 +24077,12 @@ static void nikon_z8_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "engine1548-source-state", get_engine1548_source_state, NULL);
     object_class_property_add_bool(oc, "engine1548-scanout-model", get_engine1548_scanout_model, set_engine1548_scanout_model);
     object_class_property_add_str(oc, "engine1548-scanout-state", get_engine1548_scanout_state, NULL);
+    object_class_property_add_str(oc, "scanout-live", get_scanout_live, set_scanout_live);
+    object_class_property_set_description(oc, "scanout-live",
+        "Opt-in Z8FB v2 seqlock shared-memory output for main LCD frames. Off by default.");
+    object_class_property_add_str(oc, "toplcd-live", get_toplcd_live, set_toplcd_live);
+    object_class_property_set_description(oc, "toplcd-live",
+        "Opt-in Z8FB v2 seqlock shared-memory output for 144x168 top-panel frames. Off by default.");
     object_class_property_add_bool(oc, "adc-fixture", get_adc_fixture, set_adc_fixture);
     object_class_property_add_str(oc, "adc-input", NULL, set_adc_input);
     object_class_property_add_str(oc, "adc-state", get_adc_state, NULL);
@@ -24082,6 +24131,10 @@ static void nikon_z8_finalize(Object *obj)
     g_free(s->mcu_adc_inputs);
     g_free(s->statistics_raw_path);
     nikon_raw_pixels_free(s->raw_pixels);
+    nikon_scanout_live_close(&s->scanout_live);
+    g_free(s->scanout_live.path);
+    nikon_scanout_live_close(&s->toplcd_live);
+    g_free(s->toplcd_live.path);
     g_free(s->z8_playback_pixels);
     if (s->core1b_boot_timer) { timer_free(s->core1b_boot_timer); }
     g_free(s->primary_d980_cache);
