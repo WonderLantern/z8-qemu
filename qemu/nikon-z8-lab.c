@@ -5,6 +5,7 @@
  * Copyright (C) 2026 GoldJohnKing: EXS glue-block access trace.
  * Copyright (C) 2026 GoldJohnKing: single-lane stream-channel state field.
  * Copyright (C) 2026 GoldJohnKing: syscon semaphore model and service trace logs.
+ * Copyright (C) 2026 YCX81: opt-in Wave5 16-aligned coded-height reporting.
  * Nikon Z8 C3.11 functional board. Experimental, not a hardware specification.
  * Z8 scope and synthetic-input assumptions: ../README.md.
  * Upstream model attribution and retained licensing: ../NOTICE.md.
@@ -624,6 +625,7 @@ struct NikonZ8State {
     bool wave5_model, wave5_busy, wave5_lossless_requested, wave5_realized;
     bool wave5_host_codec_diagnostic;
     bool wave5_host_decoder_diagnostic;
+    bool wave5_coded_height_align;
     uint32_t wave5_irq_number;
     struct WlWave5State *wave5;
     bool video_raw_transport_model, video_raw_packet_owned, video_raw_frame_ready, video_raw_ring_latched;
@@ -22890,6 +22892,10 @@ static void nikon_z8_init(MachineState *machine)
     z8_mcu_init(s,gic);
     dsp_boot_init(s, gic);
     s->wave5_realized = true;
+    if (s->wave5_coded_height_align && !s->wave5_host_decoder_diagnostic) {
+        error_report("wave5-coded-height-align requires wave5-host-decoder-diagnostic");
+        exit(1);
+    }
     if (s->wave5_model && s->wave5_irq_number) {
         if (s->wave5_irq_number < 32 || s->wave5_irq_number >= 512) {
             error_report("explicit Wave5 virtual SPI outside GIC range"); exit(1);
@@ -23864,6 +23870,7 @@ static void nikon_z8_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "dsp-correction-state", get_dsp_correction_state, NULL);
     object_class_property_add_bool(oc, "wave5-host-codec-diagnostic", get_wave5_diagnostic, set_wave5_diagnostic);
     object_class_property_add_bool(oc,"wave5-host-decoder-diagnostic",get_wave5_decode,set_wave5_decode);
+    object_class_property_add_bool(oc,"wave5-coded-height-align",get_wave5_coded_height_align,set_wave5_coded_height_align);
     object_class_property_add_str(oc, "wave5-vpu-state", get_wave5_state, NULL);
     object_class_property_add_str(oc, "wave5-irq", get_wave5_irq, set_wave5_irq);
     object_class_property_add_bool(oc,"video-processing-config-model",get_video_processing_config_model,set_video_processing_config_model);
