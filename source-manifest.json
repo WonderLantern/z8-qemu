@@ -221,7 +221,7 @@
         "tools/inspect_virtual_exfat.py": "12b0f38fd1bdafe8478b0c909644c2b4ca56a969114772aaa1eed51ad47e1831",
         "tools/isobmff_raw_index.py": "6f784369bedd25eb0c30ae654bfa78695abea9b704e5602f43aaec5f73cadad2",
         "tools/lossless-capture-profile.json": "5e1b44c4e981140441755d6f80c745109651e4545b931eb841855e1c5c86c202",
-        "tools/make_card.py": "1ae33ad9b689f6fb3b75408b7bafe343dd7c8f5426e136d57e8f9077cc5a4612",
+        "tools/make_card.py": "e372e0a3c0d72b64484a4c26372b06042d803ede1e9472feb1ceff7ecc94b46f",
         "tools/make_cmos.py": "ea0c7c3965a2dfe1f01f3b1cd9a55026403731fae8dbfe2c96b08d5f1351c5d7",
         "tools/mcu_frames.py": "381336dc40e7f6589f46b57529ad1c61655061e6925b165e6bcf5b035a3e84be",
         "tools/model-properties.json": "76fad6ead8045be2fe75eebc96de320fad1e663f4e31a982675b7a08a4912ebe",
@@ -276,7 +276,9 @@
         "tools/z8_navigation_input.py": "817bb0d5b7ff10785cf938288ddb589a0ba19bda83bb7635f49f306e2d844173",
         "tests/check_syscon_semaphore.py": "a8a47ea5aa47ea0b22861d7a96d933bc07de6ddeab50438a8e5dc50138f87dbf",
         "tools/nav_sequence.py": "7a1f769263299d4763916dd81d08eaa126287e77013dddaccfb342a3593e5489",
-        "tests/test_nav_sequence.py": "671d23a1baefe6c236cc21428f83f3de7467a23a4bfc885a8aaae90f1ada9b5f"
+        "tests/test_nav_sequence.py": "671d23a1baefe6c236cc21428f83f3de7467a23a4bfc885a8aaae90f1ada9b5f",
+        "tests/test_pure_exfat.py": "1c78d875d33b7a2426d0ad9cd8e49d1c7be231d13bbb8c92109856255ff47bab",
+        "tools/pure_exfat.py": "eb6dcd37876d110a403be428995a0dd785412b36b3c635bfe23028ac4a1b9724"
     },
     "schema": 1,
     "scope": "Z8 emulator sources, tools, tests and documentation",
